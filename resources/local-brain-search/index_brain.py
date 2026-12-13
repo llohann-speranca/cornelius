@@ -172,32 +172,61 @@ def collect_notes() -> list[dict]:
                 print(f"Warning: Could not read {filepath}: {e}")
                 continue
 
-            wikilinks = extract_wikilinks(content)
+            relation_edges = _sectio_relation_edges(content)
+            if relation_edges is None:
+                wikilinks = extract_wikilinks(content)
+                relation_edges = []
+                note_id = get_note_id(filepath)
+            else:
+                # Sectio pages take edges from frontmatter. A wiki-link in the
+                # body is prose, not an edge.
+                wikilinks = []
+                note_id = _sectio_note_id(content, get_note_id(filepath))
             title = extract_title_from_content(content, filepath)
 
             notes.append({
                 'filepath': filepath,
-                'note_id': get_note_id(filepath),
+                'note_id': note_id,
                 'title': title,
                 'content': content,
                 'wikilinks': wikilinks,
+                'relation_edges': relation_edges,
                 'content_hash': content_hash(content),
             })
 
     return notes
 
 
+def _sectio_relation_edges(content: str):
+    """Frontmatter edges for a Sectio page, or None to keep wiki-link extraction."""
+    try:
+        from sectio_edges import choose_explicit_edges
+    except ImportError:
+        return None
+    return choose_explicit_edges(content)
+
+
+def _sectio_note_id(content: str, fallback: str) -> str:
+    try:
+        from sectio_edges import note_id_for
+    except ImportError:
+        return fallback
+    return note_id_for(content, fallback)
+
+
 def build_explicit_graph(notes: list[dict]) -> nx.DiGraph:
-    """Build graph from explicit wiki-links."""
+    """Build graph from Sectio frontmatter edges, or from wiki-links for vault notes."""
     G = nx.DiGraph()
 
     # Create mapping from title/filename to note_id
     title_to_id = {}
     stem_to_id = {}
+    ids = set()
     for note in notes:
         title_to_id[note['title'].lower()] = note['note_id']
         stem = Path(note['note_id']).stem.lower()
         stem_to_id[stem] = note['note_id']
+        ids.add(note['note_id'])
 
     # Add nodes
     for note in notes:
@@ -207,8 +236,20 @@ def build_explicit_graph(notes: list[dict]) -> nx.DiGraph:
             filepath=str(note['filepath']),
         )
 
-    # Add edges from wiki-links
+    # Sectio edges are already sectio ids. Vault notes still resolve wiki-links.
     for note in notes:
+        relations = note.get('relation_edges') or []
+        if relations:
+            for edge in relations:
+                target = edge.get('target')
+                if target in ids and target != note['note_id']:
+                    G.add_edge(
+                        note['note_id'],
+                        target,
+                        type='explicit',
+                        relation=edge.get('relation'),
+                    )
+            continue
         for link in note['wikilinks']:
             link_lower = link.lower()
             target_id = title_to_id.get(link_lower) or stem_to_id.get(link_lower)
