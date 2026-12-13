@@ -89,7 +89,10 @@ def _build_parser() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser]:
         action="store_true",
         help="Record an unresolved hub and exit 0 instead of 2.",
     )
-    run.add_argument("skill", help="Skill directory name under .claude/skills")
+    run.add_argument(
+        "skill",
+        help="Skill name. prompts/skills/<name>.md overrides .claude/skills/<name>/SKILL.md.",
+    )
     run.add_argument(
         "skill_args",
         nargs="*",

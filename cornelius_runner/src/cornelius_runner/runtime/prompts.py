@@ -1,7 +1,8 @@
 """Load PROMPT.md plus one skill or agent file.
 
 PROMPT.md is the headless constitution. CLAUDE.md stays on disk untouched.
-The skill text is appended after it. Skill files are not rewritten here.
+The skill text is appended after it. Skill files under .claude are not rewritten.
+prompts/skills/<name>.md is preferred when that file exists.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ def load_run_prompt(skill_name: str, arguments: str, root: Path | None = None) -
     if not prompt_path.is_file():
         raise PromptError("PROMPT.md is missing")
     base = prompt_path.read_text(encoding="utf-8")
-    skill = _read_named(repo / ".claude" / "skills", skill_name, kind="skill")
+    skill = _read_skill(repo, skill_name)
     skill = skill.replace("$ARGUMENTS", arguments)
     separator = "" if base.endswith("\n") else "\n"
     return base + separator + "\n" + skill
@@ -48,6 +49,19 @@ def load_agent(agent_name: str, root: Path | None = None) -> AgentPrompt:
     tools = _tool_names(meta.get("tools"))
     model = str(meta.get("model") or "sonnet")
     return AgentPrompt(name=agent_name, model=model, tools=tools, body=body)
+
+
+def _read_skill(repo: Path, name: str) -> str:
+    """Prefer prompts/skills/<name>.md over .claude/skills/<name>/SKILL.md."""
+    if not _NAME.fullmatch(name):
+        raise PromptError(f"Refused name {name!r}")
+    override = repo / "prompts" / "skills" / f"{name}.md"
+    if override.is_file():
+        return override.read_text(encoding="utf-8")
+    path = repo / ".claude" / "skills" / name / "SKILL.md"
+    if not path.is_file():
+        raise PromptError(f"Not found: {path}")
+    return path.read_text(encoding="utf-8")
 
 
 def _read_named(directory: Path, name: str, *, kind: str) -> str:
