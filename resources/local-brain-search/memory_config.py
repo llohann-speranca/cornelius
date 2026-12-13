@@ -185,14 +185,64 @@ SCOPE_FAMILIES = frozenset(d.folder for d in SCOPE_REGISTRY if d.family)
 
 
 def scope_of(note_id) -> str:
-    """A note's scope = its top-level folder.
+    """A note's scope.
 
-    note_id is the POSIX path relative to BRAIN_PATH (index_brain.get_note_id).
-    Root-level files (e.g. "README.md") have no folder; their scope is the
-    filename itself, which is therefore never in CORE_FOLDERS (correct: not
-    core). Backslashes are normalized so a Windows-built index can't break it.
+    When the note is in the Sectio mirror manifest, the scope is the manifest's
+    resolved scope (own, learned, reference, decision, log). Folder names are
+    only the fallback for a vault note that has not been synced. A learned page
+    therefore cannot be treated as own just because a path starts with
+    02-Permanent.
     """
+    mirrored = _scope_from_sectio_manifest(note_id)
+    if mirrored is not None:
+        return mirrored
     return str(note_id).replace("\\", "/").split("/", 1)[0]
+
+
+def pages_for_read_mount(mount):
+    """Active mirror pages for one Sectio read mount. Empty when no manifest is set.
+
+    own never includes learned or Proposal pages. The classifier lives in the
+    runner so this file does not re-implement it.
+    """
+    manifest = _load_sectio_manifest()
+    if manifest is None:
+        return []
+    try:
+        from cornelius_runner.sectio.mirror import pages_for_mount
+    except ImportError:
+        return []
+    return pages_for_mount(manifest, mount)
+
+
+def _scope_from_sectio_manifest(note_id):
+    manifest = _load_sectio_manifest()
+    if manifest is None:
+        return None
+    wanted = str(note_id)
+    for page in manifest.get("pages") or []:
+        if not isinstance(page, dict):
+            continue
+        names = {page.get("page_id"), page.get("sectio_id"), page.get("note_id")}
+        if wanted in names:
+            resolved = page.get("resolved_scope") or page.get("scope")
+            return str(resolved) if resolved else None
+    return None
+
+
+def _load_sectio_manifest():
+    """Re-read each call so a sync during a long process is visible."""
+    state = os.environ.get("CORNELIUS_STATE_DIR", "").strip()
+    if not state:
+        return None
+    path = Path(state) / "mirror" / "mirror_manifest.json"
+    if not path.is_file():
+        return None
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return loaded if isinstance(loaded, dict) else None
 
 
 def scope_id(note_id) -> str:
@@ -208,6 +258,10 @@ def scope_id(note_id) -> str:
     so a book note still resolves to the "Books" ScopeDef (cognitive). Backslashes are
     normalized so a Windows-built index can't break it.
     """
+    mirrored = _scope_from_sectio_manifest(note_id)
+    if mirrored is not None:
+        # A synced page is own/learned/reference, even when its id looks like a vault path.
+        return mirrored
     parts = str(note_id).replace("\\", "/").split("/")
     if parts[0] in SCOPE_FAMILIES and len(parts) >= 2:
         return parts[0] + "/" + parts[1]
